@@ -336,4 +336,112 @@ describe("approval routes idempotent retries", () => {
       }),
     );
   });
+
+  it("wakes the requesting agent when the board requests a revision", async () => {
+    mockApprovalService.getById.mockResolvedValue({
+      id: "approval-7",
+      companyId: "company-1",
+      type: "request_board_approval",
+      status: "pending",
+      payload: {},
+      requestedByAgentId: "agent-1",
+    });
+    mockApprovalService.requestRevision.mockResolvedValue({
+      id: "approval-7",
+      companyId: "company-1",
+      type: "request_board_approval",
+      status: "revision_requested",
+      payload: {},
+      requestedByAgentId: "agent-1",
+    });
+
+    const res = await request(await createApp())
+      .post("/api/approvals/approval-7/request-revision")
+      .send({ decisionNote: "Need changes" });
+
+    expect(res.status).toBe(200);
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
+      "agent-1",
+      expect.objectContaining({ reason: "approval_revision_requested" }),
+    );
+  });
+
+  it("does not wake on revision request when there is no requesting agent", async () => {
+    mockApprovalService.getById.mockResolvedValue({
+      id: "approval-8",
+      companyId: "company-1",
+      type: "request_board_approval",
+      status: "pending",
+      payload: {},
+      requestedByAgentId: null,
+    });
+    mockApprovalService.requestRevision.mockResolvedValue({
+      id: "approval-8",
+      companyId: "company-1",
+      type: "request_board_approval",
+      status: "revision_requested",
+      payload: {},
+      requestedByAgentId: null,
+    });
+
+    const res = await request(await createApp())
+      .post("/api/approvals/approval-8/request-revision")
+      .send({ decisionNote: "Need changes" });
+
+    expect(res.status).toBe(200);
+    expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+  });
+
+  it("wakes the requesting agent on a board comment and carries the comment id", async () => {
+    mockApprovalService.getById.mockResolvedValue({
+      id: "approval-9",
+      companyId: "company-1",
+      type: "request_board_approval",
+      status: "pending",
+      payload: {},
+      requestedByAgentId: "agent-1",
+    });
+    mockApprovalService.addComment.mockResolvedValue({
+      id: "comment-9",
+      approvalId: "approval-9",
+      body: "Please narrow the scope",
+    });
+
+    const res = await request(await createApp())
+      .post("/api/approvals/approval-9/comments")
+      .send({ body: "Please narrow the scope" });
+
+    expect([200, 201]).toContain(res.status);
+    expect(mockHeartbeatService.wakeup).toHaveBeenCalledWith(
+      "agent-1",
+      expect.objectContaining({
+        reason: "approval_commented",
+        payload: expect.objectContaining({ commentId: "comment-9" }),
+        contextSnapshot: expect.objectContaining({ commentId: "comment-9" }),
+      }),
+    );
+  });
+
+  it("does not wake the requester when they comment on their own approval", async () => {
+    mockApprovalService.getById.mockResolvedValue({
+      id: "approval-10",
+      companyId: "company-1",
+      type: "request_board_approval",
+      status: "pending",
+      payload: {},
+      requestedByAgentId: "agent-1",
+    });
+    mockApprovalService.addComment.mockResolvedValue({
+      id: "comment-10",
+      approvalId: "approval-10",
+      body: "Adding context for the board",
+    });
+
+    const res = await request(await createAgentApp())
+      .post("/api/approvals/approval-10/comments")
+      .send({ body: "Adding context for the board" });
+
+    expect([200, 201]).toContain(res.status);
+    expect(mockHeartbeatService.wakeup).not.toHaveBeenCalled();
+  });
 });

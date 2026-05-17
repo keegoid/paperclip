@@ -49,6 +49,92 @@ export function approvalRoutes(
     return approval;
   }
 
+  // Wake the requesting agent so non-approve approval activity (revision
+  // requests, comments) reaches them instead of sitting unread until an
+  // unrelated heartbeat. Mirrors the wake the approve route already fires.
+  async function wakeApprovalRequester(
+    req: Request,
+    approval: {
+      id: string;
+      companyId: string;
+      status: string;
+      requestedByAgentId: string | null;
+    },
+    opts: { reason: string; source: string; commentId?: string },
+  ) {
+    if (!approval.requestedByAgentId) {
+      return;
+    }
+    const actor = getActorInfo(req);
+    const linkedIssues = await issueApprovalsSvc.listIssuesForApproval(approval.id);
+    const linkedIssueIds = linkedIssues.map((issue) => issue.id);
+    const primaryIssueId = linkedIssueIds[0] ?? null;
+    const wakePayload: Record<string, unknown> = {
+      approvalId: approval.id,
+      approvalStatus: approval.status,
+      issueId: primaryIssueId,
+      issueIds: linkedIssueIds,
+    };
+    if (opts.commentId) {
+      wakePayload.commentId = opts.commentId;
+    }
+    try {
+      const wakeRun = await heartbeat.wakeup(approval.requestedByAgentId, {
+        source: "automation",
+        triggerDetail: "system",
+        reason: opts.reason,
+        payload: wakePayload,
+        requestedByActorType: actor.actorType,
+        requestedByActorId: actor.actorId,
+        contextSnapshot: {
+          ...wakePayload,
+          source: opts.source,
+          taskId: primaryIssueId,
+          wakeReason: opts.reason,
+        },
+      });
+      await logActivity(db, {
+        companyId: approval.companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        action: "approval.requester_wakeup_queued",
+        entityType: "approval",
+        entityId: approval.id,
+        details: {
+          requesterAgentId: approval.requestedByAgentId,
+          wakeRunId: wakeRun?.id ?? null,
+          linkedIssueIds,
+          reason: opts.reason,
+        },
+      });
+    } catch (err) {
+      logger.warn(
+        {
+          err,
+          approvalId: approval.id,
+          requestedByAgentId: approval.requestedByAgentId,
+        },
+        "failed to queue requester wakeup after approval",
+      );
+      await logActivity(db, {
+        companyId: approval.companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        action: "approval.requester_wakeup_failed",
+        entityType: "approval",
+        entityId: approval.id,
+        details: {
+          requesterAgentId: approval.requestedByAgentId,
+          linkedIssueIds,
+          reason: opts.reason,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      });
+    }
+  }
+
   router.get("/companies/:companyId/approvals", async (req, res) => {
     const companyId = req.params.companyId as string;
     assertCompanyAccess(req, companyId);
@@ -277,6 +363,11 @@ export function approvalRoutes(
         details: { type: approval.type },
       });
 
+      await wakeApprovalRequester(req, approval, {
+        reason: "approval_revision_requested",
+        source: "approval.revision_requested",
+      });
+
       res.json(redactApprovalPayload(approval));
     },
   );
@@ -355,6 +446,16 @@ export function approvalRoutes(
       entityId: approval.id,
       details: { commentId: comment.id },
     });
+
+    // A comment from anyone other than the requester themselves should reach
+    // the requesting agent — otherwise approval comments are write-only.
+    if (actor.agentId !== approval.requestedByAgentId) {
+      await wakeApprovalRequester(req, approval, {
+        reason: "approval_commented",
+        source: "approval.commented",
+        commentId: comment.id,
+      });
+    }
 
     res.status(201).json(comment);
   });
