@@ -166,7 +166,16 @@ When creating a pull request (via `gh pr create` or any other method), you **mus
 - **Model Used** — the AI model that produced or assisted with the change (provider, exact model ID, context window, capabilities). Write "None — human-authored" if no AI was used.
 - **Checklist** — all items checked
 
-## 11. Definition of Done
+## 11. Local Workspace Routing
+
+In Keegan's local workspace, agent-authored public/fork PR work routes through
+`~/keegoid/ops/bin/agent-pr-flow`; see `~/keegoid/org/playbooks/agent_pr_flow.md`.
+Private/control-plane work where local accountability is the right unit routes
+through `~/keegoid/ops/bin/agent-local-merge-flow`; see
+`~/keegoid/org/playbooks/agent_local_merge_flow.md`. Do not push unless the
+operator explicitly requests it.
+
+## 12. Definition of Done
 
 A change is done when all are true:
 
@@ -176,7 +185,7 @@ A change is done when all are true:
 4. Docs updated when behavior or commands change
 5. PR description follows the [PR template](.github/PULL_REQUEST_TEMPLATE.md) with all sections filled in (including Model Used)
 
-## 11. Fork-Specific: HenkDz/paperclip
+## 13. Fork-Specific: HenkDz/paperclip
 
 This is a fork of `paperclipai/paperclip` with QoL patches and an **external-only** Hermes adapter story on branch `feat/externalize-hermes-adapter` ([tree](https://github.com/HenkDz/paperclip/tree/feat/externalize-hermes-adapter)).
 
